@@ -16,6 +16,7 @@ env/
 ENV/
 
 # 產生的輸出檔案 (Generated output files)
+/標案彙整/
 *.xlsx
 *.xls
 *.csv
