@@ -7,13 +7,13 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 from urllib.parse import parse_qsl, urljoin, urlparse
 
-import requests
-import urllib3
 from bs4 import BeautifulSoup
-from urllib3.exceptions import InsecureRequestWarning
+
+if TYPE_CHECKING:
+    import requests
 
 
 BASE_URL = "https://web.pcc.gov.tw"
@@ -490,6 +490,11 @@ def main() -> int:
         if args.output
         else Path(f"tender_results_{datetime.now():%Y%m%d_%H%M%S}.csv")
     )
+
+    # Only the CLI sends HTTP requests. The launcher parses saved pages.
+    import requests
+    import urllib3
+    from urllib3.exceptions import InsecureRequestWarning
 
     session = requests.Session()
     session.verify = args.verify_ssl
