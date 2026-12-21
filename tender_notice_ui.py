@@ -27,6 +27,7 @@ class TenderNoticeApp(ttk.Frame):
 
         self.queries = {}
         self.windows = {}
+        self.browser_host = None
         self.pages = {}
         self.dirty = set()
         self.merged_rows = {}
@@ -48,11 +49,12 @@ class TenderNoticeApp(ttk.Frame):
 
         self._build_style()
         self._build_ui()
-        self.after(800, self._poll_saved)
+        self.poll_job = self.after(800, self._poll_saved)
 
     def _cleanup_session(self, event):
         if event.widget is not self:
             return
+        self.after_cancel(self.poll_job)
         for proc in {entry[0] for entry in self.windows.values()}:
             if proc.poll() is None:
                 try:
@@ -786,7 +788,41 @@ class TenderNoticeApp(ttk.Frame):
         if failures:
             messagebox.showwarning("開啟失敗", "無法開啟的查詢：" + "、".join(failures))
 
+    def _launch_browser(self, manifest):
+        # The packaged launcher executable cannot run Python scripts itself.
+        python = Path(sys.executable)
+        if getattr(sys, "frozen", False):
+            python = python.parent / "python" / "python.exe"
+            if not python.is_file():
+                raise OSError(f"找不到整合包的 Python：{python}")
+
+        host = tk.Frame(self, bg="#f5f7fa")
+        self.browser_host = host
+        host.place(x=0, y=0, relwidth=1, relheight=1)
+        host.lift()
+        tk.Label(host, text="正在載入內建瀏覽器…", bg="#f5f7fa").place(
+            relx=0.5, rely=0.5, anchor="center")
+        host.update_idletasks()
+        # Embedded Python's ._pth may omit the tool and its local packages.
+        bootstrap = ("import sys,runpy; sys.argv.pop(0); "
+                     "sys.path.insert(0,sys.argv.pop(0)); "
+                     "runpy.run_path(sys.argv[0],run_name='__main__')")
+        cmd = [str(python), "-c", bootstrap, str(APP_DIR), str(APP_DIR / "result_window.py"),
+               str(manifest), str(host.winfo_id())]
+        try:
+            return subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError:
+            self._hide_browser()
+            raise
+
+    def _hide_browser(self):
+        if self.browser_host is not None:
+            self.browser_host.destroy()
+            self.browser_host = None
+
     def _embedded(self, tree, all_rows=False):
+        if self.browser_host is not None:
+            return
         items = tree.get_children() if all_rows else tree.selection()
         if not items:
             messagebox.showinfo("請選取查詢", "請先選取一筆或多筆查詢。")
@@ -802,7 +838,7 @@ class TenderNoticeApp(ttk.Frame):
                 entries.append({"name": values[1], "url": url, "folder": str(folder)})
             manifest = batch / "queries.json"
             manifest.write_text(json.dumps({"kind": kind, "entries": entries}, ensure_ascii=False), encoding="utf8")
-            proc = subprocess.Popen([sys.executable, str(APP_DIR / "result_window.py"), str(manifest)])
+            proc = self._launch_browser(manifest)
         except OSError as exc:
             messagebox.showerror("無法開啟內建瀏覽器", str(exc))
             return
@@ -830,6 +866,10 @@ class TenderNoticeApp(ttk.Frame):
                     del self.windows[folder]
                     if tree.exists(item) and not any(w[1:3] == (tree, item) for w in self.windows.values()):
                         self._set_query_state(tree, item, "開啟失敗" if code else "已關閉")
+            if self.browser_host is not None and not self.windows:
+                self._hide_browser()
+                if code:
+                    messagebox.showerror("瀏覽器啟動或執行失敗", "內建瀏覽器已結束，請確認整合包已安裝 PySide6。")
             for kind in list(self.dirty):
                 rows = saved_results.merge(self.pages[kind].values())
                 view, info = self.results[kind]
@@ -846,7 +886,7 @@ class TenderNoticeApp(ttk.Frame):
         except Exception as exc:
             self.status_var.set(f"整理失敗：{exc}")
         finally:
-            self.after(1000, self._poll_saved)
+            self.poll_job = self.after(500 if self.windows else 1000, self._poll_saved)
 
     def _export_results(self, kind):
         rows = self.merged_rows.get(kind)

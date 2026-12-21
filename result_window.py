@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QWindow
 from PySide6.QtWidgets import QApplication, QMainWindow, QPushButton, QLabel, QToolBar, QTabWidget
 from PySide6.QtWebEngineCore import QWebEngineDownloadRequest as Download
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -20,6 +21,7 @@ class ResultWindow(QMainWindow):
         bar = QToolBar(self)
         self.addToolBar(bar)
         self.navigation = [
+            bar.addAction("返回查詢", self.close),
             bar.addAction("上一頁", lambda: self.tabs.currentWidget().back()),
             bar.addAction("下一頁", lambda: self.tabs.currentWidget().forward()),
             bar.addAction("重新載入本頁", lambda: self.tabs.currentWidget().reload()),
@@ -134,8 +136,43 @@ class ResultWindow(QMainWindow):
             super().closeEvent(event)
 
 
+def embed(window, handle):
+    # Attach before show() so there is no independent top-level window.
+    parent = QWindow.fromWinId(handle)
+    if parent is None:
+        raise RuntimeError("無法連接工具視窗")
+    window.setWindowFlags(Qt.WindowType.FramelessWindowHint)
+    window.winId()
+    native = window.windowHandle()
+    native.setParent(parent)
+    window.host = parent
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        client_rect = ctypes.windll.user32.GetClientRect
+        client_rect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        def fit():
+            rect = wintypes.RECT()
+            if not client_rect(handle, ctypes.byref(rect)):
+                QApplication.quit()
+                return
+            scale = native.devicePixelRatio()
+            window.setGeometry(0, 0, max(1, round(rect.right / scale)), max(1, round(rect.bottom / scale)))
+    else:
+        def fit():
+            window.setGeometry(0, 0, parent.width(), parent.height())
+    window.resize_timer = QTimer(window)
+    window.resize_timer.timeout.connect(fit)
+    window.resize_timer.start(150)
+    fit()
+    window.show()
+    # A native child does not emit lastWindowClosed on every Qt platform.
+    window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    window.destroyed.connect(QApplication.quit)
+
+
 if __name__ == "__main__":
     app = QApplication([])
     window = ResultWindow(json.loads(Path(sys.argv[1]).read_text(encoding="utf8")))
-    window.show()
+    embed(window, int(sys.argv[2]))
     sys.exit(app.exec())
